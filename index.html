@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>NIGHT CITY DRIVE | Modern Driving Simulation</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    body {
+      background: linear-gradient(145deg, #0a0f1e 0%, #0a0a14 100%);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-family: 'Segoe UI', 'Orbitron', 'Poppins', 'Courier New', monospace;
+      padding: 20px;
+    }
+
+    .game-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      border-radius: 48px;
+      background: rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(4px);
+      padding: 20px 30px 30px 30px;
+      box-shadow: 0 25px 45px rgba(0, 0, 0, 0.5), inset 0 1px 1px rgba(255,255,255,0.1);
+    }
+
+    canvas {
+      display: block;
+      border-radius: 28px;
+      box-shadow: 0 20px 35px rgba(0, 0, 0, 0.6), 0 0 0 3px rgba(0, 255, 255, 0.2);
+      cursor: none;
+      transition: all 0.2s ease;
+    }
+
+    .info-panel {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      width: 100%;
+      gap: 40px;
+      background: rgba(10, 20, 28, 0.75);
+      backdrop-filter: blur(12px);
+      padding: 12px 28px;
+      border-radius: 100px;
+      border: 1px solid rgba(0, 255, 255, 0.3);
+      font-weight: 600;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .stats {
+      display: flex;
+      gap: 42px;
+      font-family: 'Orbitron', monospace;
+      text-shadow: 0 0 5px cyan;
+    }
+
+    .stat {
+      background: #03060c;
+      padding: 5px 18px;
+      border-radius: 40px;
+      letter-spacing: 1.5px;
+      color: #9effff;
+      font-weight: bold;
+      font-size: 1.3rem;
+      backdrop-filter: blur(4px);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.6), 0 2px 5px rgba(0,255,255,0.2);
+    }
+
+    .stat span {
+      color: #ffc107;
+      font-size: 1rem;
+      margin-right: 8px;
+      font-weight: 500;
+    }
+
+    .controls {
+      display: flex;
+      gap: 28px;
+      background: rgba(0,0,0,0.5);
+      padding: 6px 20px;
+      border-radius: 60px;
+      font-size: 0.85rem;
+      font-family: monospace;
+      color: #bbffff;
+      letter-spacing: 1px;
+    }
+
+    .controls kbd {
+      background: #1e2a3a;
+      padding: 4px 10px;
+      border-radius: 30px;
+      font-weight: bold;
+      color: #0ff;
+      margin: 0 4px;
+      box-shadow: inset 0 -1px 0 #3a6ea5, 0 1px 2px black;
+    }
+
+    .restart-hint {
+      background: #ff3366aa;
+      border-radius: 32px;
+      padding: 5px 18px;
+      font-size: 0.75rem;
+      font-weight: bold;
+      color: white;
+      backdrop-filter: blur(5px);
+    }
+
+    @keyframes pulse {
+      0% { opacity: 0.6; text-shadow: 0 0 2px cyan; }
+      100% { opacity: 1; text-shadow: 0 0 8px #0ff; }
+    }
+
+    .game-over-tag {
+      animation: pulse 0.9s infinite alternate;
+    }
+  </style>
+</head>
+<body>
+<div>
+  <div class="game-container">
+    <canvas id="gameCanvas" width="1100" height="650" style="width:1100px; height:650px;"></canvas>
+    <div class="info-panel">
+      <div class="stats">
+        <div class="stat"><span>🏙️ SCORE</span> <span id="scoreValue">0</span></div>
+        <div class="stat"><span>⚡ SPEED</span> <span id="speedValue">5.0</span> <span style="font-size:0.8rem;">km/h</span></div>
+      </div>
+      <div class="controls">
+        <kbd>←</kbd> <kbd>→</kbd> <span style="margin:0 5px;">|</span> <kbd>↑</kbd> <kbd>↓</kbd> <span style="margin-left:6px;">speed</span>
+        <span style="margin-left:12px;">🔄 <kbd>R</kbd> restart</span>
+      </div>
+      <div id="gameStatusBadge" class="restart-hint">🌆 ACTIVE</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function(){
+    // ========== MODERN CITY DRIVING SIMULATION ==========
+    // Canvas references
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // Dimensions
+    const W = 1100, H = 650;
+    canvas.width = W;
+    canvas.height = H;
+
+    // ========== ROAD & CITY BOUNDARIES ==========
+    const ROAD_LEFT = 230;      // left edge of asphalt (safe driving zone)
+    const ROAD_RIGHT = W - 230; // right edge
+    const MIN_PLAYER_X = ROAD_LEFT;
+    const MAX_PLAYER_X = ROAD_RIGHT - 48;  // player car width 48px
+    
+    // ========== GAME STATE ==========
+    let gameActive = true;
+    let score = 0;
+    let currentSpeed = 5.0;       // base speed (km/h style)
+    const MIN_SPEED = 2.5;
+    const MAX_SPEED = 13.0;
+    
+    // Player car
+    const PLAYER_WIDTH = 48;
+    const PLAYER_HEIGHT = 68;
+    let playerX = (W / 2) - (PLAYER_WIDTH / 2);
+    // clamp to road limits
+    playerX = Math.min(MAX_PLAYER_X, Math.max(MIN_PLAYER_X, playerX));
+    const playerY = H - 95;     // fixed vertical position (near bottom)
+    
+    // AI Vehicles array (other cars)
+    let trafficCars = [];
+    
+    // ========== SCROLL & CITY EFFECTS ==========
+    let cityScrollOffset = 0;      // for building parallax / sidewalk details
+    
+    // ========== SPAWN TIMER ==========
+    let spawnCounter = 0;
+    let spawnDelay = 45;           // frames between spawns (dynamic based on speed)
+    
+    // ========== KEYBOARD CONTROLS ==========
+    const keys = {
+      ArrowLeft: false,
+      ArrowRight: false,
+      ArrowUp: false,
+      ArrowDown: false
+    };
+    
+    // ========== HELPER FUNCTIONS ==========
+    function clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    }
+    
+    // update UI displays
+    function updateUI() {
+      document.getElementById('scoreValue').innerText = Math.floor(score);
+      document.getElementById('speedValue').innerText = currentSpeed.toFixed(1);
+      const badge = document.getElementById('gameStatusBadge');
+      if(gameActive) {
+        badge.innerHTML = "🏁 ACTIVE DRIVE 🏁";
+        badge.style.background = "#00b894aa";
+        badge.style.color = "#fff";
+      } else {
+        badge.innerHTML = "💥 GAME OVER • PRESS [R] 💥";
+        badge.style.background = "#d63031aa";
+        badge.style.animation = "pulse 0.8s infinite alternate";
+      }
+    }
+    
+    // reset everything
+    function resetGame() {
+      gameActive = true;
+      score = 0;
+      currentSpeed = 5.0;
+      trafficCars = [];
+      playerX = (W / 2) - (PLAYER_WIDTH / 2);
+      playerX = Math.min(MAX_PLAYER_X, Math.max(MIN_PLAYER_X, playerX));
+      spawnCounter = 8;   // quick first car
+      cityScrollOffset = 0;
+      updateUI();
+      // no collision flags
+    }
+    
+    // spawn a new AI vehicle (city traffic)
+    function spawnVehicle() {
+      const carWidth = 44 + Math.random() * 8;   // 44~52px
+      const carHeight = 62 + Math.random() * 10; // 62~72
+      // ensure car fits inside road boundaries
+      let randX = ROAD_LEFT + Math.random() * (ROAD_RIGHT - ROAD_LEFT - carWidth);
+      randX = clamp(randX, ROAD_LEFT, ROAD_RIGHT - carWidth);
+      
+      // choose color scheme: modern city cars (metallic, sporty)
+      const colors = ["#2c3e66", "#406e8e", "#5f9ea0", "#335c67", "#b83b3b", "#2f4858", "#546a7a", "#c44536"];
+      const colorChoice = colors[Math.floor(Math.random() * colors.length)];
+      // headlight tint
+      trafficCars.push({
+        x: randX,
+        y: -carHeight - Math.random() * 100,  // start above canvas
+        width: carWidth,
+        height: carHeight,
+        color: colorChoice,
+        lightColor: `hsl(${Math.random() * 40 + 30}, 80%, 60%)`
+      });
+    }
+    
+    // update vehicle positions & collision detection
+    function updateTraffic() {
+      if (!gameActive) return;
+      
+      // move all vehicles downward according to current speed (driving illusion)
+      const deltaMove = currentSpeed * 0.65;  // smooth movement responsive
+      for (let i = 0; i < trafficCars.length; i++) {
+        trafficCars[i].y += deltaMove;
+      }
+      
+      // remove cars that are offscreen (below canvas or above beyond -300)
+      trafficCars = trafficCars.filter(car => car.y < H + 200 && car.y > -300);
+      
+      // ========== COLLISION DETECTION (player vs AI) ==========
+      for (let i = 0; i < trafficCars.length; i++) {
+        const car = trafficCars[i];
+        // bounding boxes: player vs AI
+        if (playerX < car.x + car.width &&
+            playerX + PLAYER_WIDTH > car.x &&
+            playerY < car.y + car.height &&
+            playerY + PLAYER_HEIGHT > car.y) {
+          gameActive = false;
+          updateUI();
+          break;  // collision detected, stop further checks
+        }
+      }
+      
+      // dynamic spawn: more frequent with higher speed
+      if (gameActive) {
+        if (spawnCounter <= 0) {
+          // spawn interval depends on speed: faster = denser traffic
+          let baseDelay = Math.max(28, 70 - Math.floor(currentSpeed * 2.2));
+          baseDelay = clamp(baseDelay, 24, 80);
+          if (Math.random() < 0.68) spawnVehicle();   // 68% spawn chance per cycle
+          spawnCounter = Math.floor(baseDelay + Math.random() * 12);
+        } else {
+          spawnCounter--;
+        }
+      }
+    }
+    
+    // ========== PLAYER INPUT + SPEED & MOVEMENT ==========
+    function handleInput() {
+      if (!gameActive) return;
+      
+      // steering left/right
+      let moveStep = 0;
+      if (keys.ArrowLeft) moveStep = -7.2;
+      if (keys.ArrowRight) moveStep = 7.2;
+      if (moveStep !== 0) {
+        playerX += moveStep;
+        playerX = clamp(playerX, MIN_PLAYER_X, MAX_PLAYER_X);
+      }
+      
+      // Acceleration / Brake (Up / Down)
+      if (keys.ArrowUp) {
+        currentSpeed += 0.16;
+        if (currentSpeed > MAX_SPEED) currentSpeed = MAX_SPEED;
+      }
+      if (keys.ArrowDown) {
+        currentSpeed -= 0.2;
+        if (currentSpeed < MIN_SPEED) currentSpeed = MIN_SPEED;
+      }
+      // small natural drag for realistic feel
+      if (!keys.ArrowUp && !keys.ArrowDown && gameActive) {
+        currentSpeed *= 0.998;
+        if (currentSpeed < MIN_SPEED) currentSpeed = MIN_SPEED;
+      }
+      currentSpeed = clamp(currentSpeed, MIN_SPEED, MAX_SPEED);
+    }
+    
+    // ========== SCORE INCREMENT ==========
+    function updateScore() {
+      if (!gameActive) return;
+      // score based on survival and speed: faster = more points
+      let increment = Math.floor(currentSpeed * 1.3) + 1;
+      score += increment / 10;   // smooth increase
+      updateUI();
+    }
+    
+    // ========== RENDERING: MODERN CITY DRIVING SCENE ==========
+    // draw 3D-ish road, lanes, glowing marks, and high-rise buildings
+    
+    function drawRoadAndLanes(scrollY) {
+      // asphalt base (wet modern look)
+      ctx.fillStyle = "#121c28";
+      ctx.fillRect(ROAD_LEFT-6, 0, (ROAD_RIGHT-ROAD_LEFT+12), H);
+      ctx.fillStyle = "#1a293b";
+      ctx.fillRect(ROAD_LEFT, 0, (ROAD_RIGHT-ROAD_LEFT), H);
+      
+      // road granular texture
+      ctx.fillStyle = "#253544";
+      for(let i=0;i<180;i++) {
+        ctx.fillRect(ROAD_LEFT+Math.random()*(ROAD_RIGHT-ROAD_LEFT)-10, (Math.random()*H), 2, 3);
+      }
+      
+      // lane markings (dashed) - scrolling effect
+      const laneWidth = (ROAD_RIGHT - ROAD_LEFT) / 3;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([20, 35]);
+      for(let lane = 1; lane <= 2; lane++) {
+        const laneX = ROAD_LEFT + laneWidth * lane;
+        ctx.beginPath();
+        ctx.strokeStyle = "#f0f9ff";
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = "#8ae2ff";
+        for(let yOff = (scrollY % 80) - 80; yOff < H+40; yOff+= 60) {
+          ctx.beginPath();
+          ctx.moveTo(laneX, yOff);
+          ctx.lineTo(laneX, yOff+35);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+      
+      // edge lines (reflective neon)
+      ctx.beginPath();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#ffd966";
+      ctx.shadowBlur = 5;
+      ctx.shadowColor = "#ffb347";
+      ctx.moveTo(ROAD_LEFT-3, 0);
+      ctx.lineTo(ROAD_LEFT-3, H);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(ROAD_RIGHT+3, 0);
+      ctx.lineTo(ROAD_RIGHT+3, H);
+      ctx.stroke();
+      
+      // cats eye reflectors
+      ctx.fillStyle = "#c9b037";
+      for(let y=15; y<H; y+=45){
+        ctx.beginPath();
+        ctx.arc(ROAD_LEFT-6, y+(scrollY%40), 3, 0, Math.PI*2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(ROAD_RIGHT+6, y+(scrollY%40), 3, 0, Math.PI*2);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+    }
+    
+    // Skyscraper city background with parallax & neon windows
+    function drawCityscape(offset) {
+      // left side buildings
+      const leftBuildingsX = 0;
+      const rightBuildingsX = ROAD_RIGHT+15;
+      const buildingWidthLeft = 80;
+      const buildingWidthRight = 85;
+      
+      // dynamic offset makes city scroll smoothly
+      const scrollFactor = offset * 0.45;
+      
+      // LEFT CITY BLOCK (modern high-rises)
+      for (let i = 0; i < 14; i++) {
+        let buildingHeight = 120 + Math.sin(i * 0.9) * 70 + Math.cos(offset*0.02 + i) * 25;
+        let yPos = -70 + (i * 78) + (scrollFactor % 400) - 100;
+        if (yPos > H) continue;
+        // gradient glass towers
+        let grd = ctx.createLinearGradient(10, yPos, 70, yPos+buildingHeight);
+        grd.addColorStop(0, "#1f3a4b");
+        grd.addColorStop(1, "#0d2b3e");
+        ctx.fillStyle = grd;
+        ctx.shadowBlur = 4;
+        ctx.fillRect(leftBuildingsX + (i%3)*28, yPos, buildingWidthLeft- (i%2)*8, buildingHeight);
+        // windows
+        for(let w = 0; w<6; w++) {
+          ctx.fillStyle = `rgba(255, 220, 100, ${0.5+Math.sin(offset*0.1 + i)*0.3})`;
+          ctx.fillRect(leftBuildingsX + 12 + w*9, yPos+15 + w*18, 5, 12);
+          ctx.fillStyle = `rgba(100, 210, 255, 0.7)`;
+          ctx.fillRect(leftBuildingsX + 45 + w*7, yPos+40 + w*14, 5, 10);
+        }
+      }
+      
+      // RIGHT SIDE - modern city skyline with neon accents
+      for (let i = 0; i < 14; i++) {
+        let buildingHeight = 135 + Math.sin(i * 1.2) * 60 + Math.cos(offset*0.03 + i*2) * 30;
+        let yPos = -50 + (i * 85) + (scrollFactor % 500) - 120;
+        if (yPos > H) continue;
+        ctx.fillStyle = "#1d2f3f";
+        ctx.shadowBlur = 6;
+        ctx.fillRect(rightBuildingsX + (i%4)*12, yPos, buildingWidthRight - (i%3)*8, buildingHeight);
+        // illuminated stripes
+        ctx.fillStyle = "#ffbb77";
+        for(let light=0; light<4; light++) {
+          ctx.fillRect(rightBuildingsX + 15 + light*18, yPos+12+light*20, 6, 14);
+        }
+        ctx.fillStyle = "#4cc9f0";
+        ctx.fillRect(rightBuildingsX + 45, yPos+30, 20, 40);
+        // digital roof sign
+        ctx.fillStyle = "#ff4d6d";
+        ctx.font = "bold 14px monospace";
+        ctx.shadowBlur = 0;
+        ctx.fillText("⚡", rightBuildingsX+60, yPos+20);
+      }
+      
+      // additional light poles, street lamps
+      for(let i=0;i<12;i++) {
+        let lampY = (offset*0.7 + i*70) % (H+80) - 40;
+        ctx.fillStyle = "#c2b280";
+        ctx.fillRect(ROAD_LEFT-18, lampY, 5, 35);
+        ctx.fillStyle = "#f9e45b";
+        ctx.beginPath();
+        ctx.arc(ROAD_LEFT-15, lampY-3, 7, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = "#fff7b0";
+        ctx.beginPath();
+        ctx.arc(ROAD_LEFT-15, lampY-3, 3, 0, Math.PI*2);
+        ctx.fill();
+        
+        ctx.fillStyle = "#c2b280";
+        ctx.fillRect(ROAD_RIGHT+13, lampY, 5, 35);
+        ctx.fillStyle = "#f9e45b";
+        ctx.beginPath();
+        ctx.arc(ROAD_RIGHT+16, lampY-3, 7, 0, Math.PI*2);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+    }
+    
+    // Draw traffic cars (AI vehicles) with sleek details
+    function drawTraffic() {
+      for(let car of trafficCars) {
+        // body
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = car.color;
+        ctx.beginPath();
+        ctx.roundRect(car.x, car.y, car.width, car.height, 12);
+        ctx.fill();
+        // windows
+        ctx.fillStyle = "#97b9cf";
+        ctx.beginPath();
+        ctx.roundRect(car.x+6, car.y+8, car.width-12, 20, 8);
+        ctx.fill();
+        ctx.fillStyle = "#1e2f3a";
+        ctx.fillRect(car.x+10, car.y+32, car.width-20, 14);
+        // headlights
+        ctx.fillStyle = car.lightColor || "#ffbc6e";
+        ctx.fillRect(car.x+5, car.y+car.height-12, 10, 8);
+        ctx.fillRect(car.x+car.width-15, car.y+car.height-12, 10, 8);
+        ctx.fillStyle = "#f0f0f0";
+        ctx.fillRect(car.x+4, car.y+4, 8, 8);
+        ctx.fillRect(car.x+car.width-12, car.y+4, 8, 8);
+        // wheel accents
+        ctx.fillStyle = "#222";
+        ctx.fillRect(car.x+5, car.y+car.height-8, 10, 6);
+        ctx.fillRect(car.x+car.width-15, car.y+car.height-8, 10, 6);
+      }
+    }
+    
+    // Draw player's modern sportscar with neon underglow
+    function drawPlayerCar() {
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = "#00a8ff";
+      // body
+      ctx.fillStyle = "#dc2f2f";
+      ctx.beginPath();
+      ctx.roundRect(playerX, playerY, PLAYER_WIDTH, PLAYER_HEIGHT, 14);
+      ctx.fill();
+      // carbon hood
+      ctx.fillStyle = "#2c2c2c";
+      ctx.fillRect(playerX+6, playerY+6, PLAYER_WIDTH-12, 26);
+      // windows
+      ctx.fillStyle = "#456e82";
+      ctx.beginPath();
+      ctx.roundRect(playerX+8, playerY+32, 12, 20, 6);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(playerX+PLAYER_WIDTH-20, playerY+32, 12, 20, 6);
+      ctx.fill();
+      // headlights neon
+      ctx.fillStyle = "#ffb347";
+      ctx.fillRect(playerX+4, playerY+PLAYER_HEIGHT-12, 10, 8);
+      ctx.fillRect(playerX+PLAYER_WIDTH-14, playerY+PLAYER_HEIGHT-12, 10, 8);
+      ctx.fillStyle = "#f5f9ff";
+      ctx.fillRect(playerX+2, playerY+5, 8, 12);
+      ctx.fillRect(playerX+PLAYER_WIDTH-10, playerY+5, 8, 12);
+      // underglow effect
+      ctx.fillStyle = "#ff3366aa";
+      ctx.shadowBlur = 18;
+      ctx.fillRect(playerX+5, playerY+PLAYER_HEIGHT-2, PLAYER_WIDTH-10, 5);
+      ctx.fillStyle = "#00e0ffaa";
+      ctx.fillRect(playerX+8, playerY+PLAYER_HEIGHT, 8, 3);
+      // roof light
+      ctx.fillStyle = "#00d4ff";
+      ctx.fillRect(playerX+PLAYER_WIDTH/2-5, playerY-3, 10, 5);
+      ctx.shadowBlur = 0;
+    }
+    
+    // game over overlay + instructions
+    function drawGameOverlay() {
+      if(!gameActive) {
+        ctx.fillStyle = "rgba(0,0,0,0.78)";
+        ctx.fillRect(0,0,W,H);
+        ctx.font = "700 42px 'Orbitron', monospace";
+        ctx.fillStyle = "#ff4d6d";
+        ctx.shadowBlur = 0;
+        ctx.fillText("❌ CRASH", W/2-110, H/2-40);
+        ctx.font = "18px monospace";
+        ctx.fillStyle = "#bdffff";
+        ctx.fillText("press [ R ] to return to the streets", W/2-170, H/2+40);
+        ctx.font = "15px monospace";
+        ctx.fillStyle = "#ffe0a3";
+        ctx.fillText("modern city simulation • drive carefully", W/2-155, H/2+90);
+      }
+    }
+    
+    // ========== ANIMATION LOOP ==========
+    function animate() {
+      // handle input and game logic if active
+      handleInput();
+      updateTraffic();     // includes collision detection (sets gameActive false)
+      if (gameActive) {
+        updateScore();
+        cityScrollOffset += currentSpeed * 0.45;
+      }
+      
+      // ----- RENDER EVERYTHING -----
+      // 1) sky gradient + city background
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "#03081f");
+      grad.addColorStop(1, "#11172b");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0,0,W,H);
+      
+      // stars / neon particles
+      for(let i=0;i<120;i++) {
+        ctx.fillStyle = `rgba(255,220,150,${0.2+Math.sin(Date.now()*0.002+i)*0.1})`;
+        ctx.fillRect( (i*131)%W, (i*57+cityScrollOffset*0.2)%H, 2, 2);
+      }
+      
+      // 2) modern cityscape (towers / skyscrapers)
+      drawCityscape(cityScrollOffset);
+      
+      // 3) road system + lanes
+      drawRoadAndLanes(cityScrollOffset);
+      
+      // 4) draw traffic vehicles
+      drawTraffic();
+      
+      // 5) draw player car
+      drawPlayerCar();
+      
+      // 6) extra road details & reflectors
+      ctx.fillStyle = "#ffeeaa";
+      for(let i=0;i<30;i++) {
+        ctx.fillRect(ROAD_LEFT+25+ (i*55 + cityScrollOffset*2)%(ROAD_RIGHT-ROAD_LEFT-50), 10+ (i*47)%H, 6, 6);
+      }
+      
+      // 7) game over overlay if needed
+      drawGameOverlay();
+      
+      // 8) HUD elements on canvas (speed glow)
+      ctx.font = "bold 16px 'Courier New'";
+      ctx.fillStyle = "#b7f9ff";
+      ctx.shadowBlur = 8;
+      ctx.fillText(`⚡ ${currentSpeed.toFixed(1)} km/h`, W-150, 45);
+      ctx.fillStyle = "#fcd15a";
+      ctx.fillText(`🏆 ${Math.floor(score)}`, 40, 48);
+      ctx.font = "10px monospace";
+      ctx.fillStyle = "#adcbe6";
+      ctx.fillText("CITY DRIVE | MODERN TRAFFIC", W/2-120, 28);
+      ctx.shadowBlur = 0;
+      
+      requestAnimationFrame(animate);
+    }
+    
+    // ---------- setup event listeners ----------
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (e.key === 'ArrowLeft') keys.ArrowLeft = true;
+        if (e.key === 'ArrowRight') keys.ArrowRight = true;
+        if (e.key === 'ArrowUp') keys.ArrowUp = true;
+        if (e.key === 'ArrowDown') keys.ArrowDown = true;
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        resetGame();
+      }
+    });
+    
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft') keys.ArrowLeft = false;
+      if (e.key === 'ArrowRight') keys.ArrowRight = false;
+      if (e.key === 'ArrowUp') keys.ArrowUp = false;
+      if (e.key === 'ArrowDown') keys.ArrowDown = false;
+    });
+    
+    // roundRect helper
+    if (!CanvasRenderingContext2D.prototype.roundRect) {
+      CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+        if (w < 2 * r) r = w / 2;
+        if (h < 2 * r) r = h / 2;
+        this.moveTo(x+r, y);
+        this.lineTo(x+w-r, y);
+        this.quadraticCurveTo(x+w, y, x+w, y+r);
+        this.lineTo(x+w, y+h-r);
+        this.quadraticCurveTo(x+w, y+h, x+w-r, y+h);
+        this.lineTo(x+r, y+h);
+        this.quadraticCurveTo(x, y+h, x, y+h-r);
+        this.lineTo(x, y+r);
+        this.quadraticCurveTo(x, y, x+r, y);
+        return this;
+      };
+    }
+    
+    // init game
+    resetGame();
+    // initial vehicles for lively city
+    for(let i=0;i<3;i++) spawnVehicle();
+    spawnCounter = 20;
+    updateUI();
+    animate();
+  })();
+</script>
+</body>
+</html>
